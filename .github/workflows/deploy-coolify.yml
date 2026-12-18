@@ -12,8 +12,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate Compose without production credentials
+        run: docker compose -f compose.production.yml config --no-interpolate --quiet
+      - name: Prepare the Keycloak realm
+        working-directory: web-application/keycloak
+        run: node ../../deployment-scripts/keycloak/prepare-realm.cjs
+
   deploy:
-    if: github.ref == 'refs/heads/main'
+    needs: validate
+    if: github.ref == 'refs/heads/main' && vars.COOLIFY_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 2

@@ -6,6 +6,11 @@ Use the repository's [production Compose file](../compose.production.yml). It ru
 the frontend and API in the Marketplace container, with separate MongoDB, Redis,
 Keycloak, and Keycloak PostgreSQL services. Cyberchain runs outside the stack.
 
+Keep the **repository** Actions variable `COOLIFY_DEPLOY_ENABLED` set to
+`false` until the first manual deployment and SSO checks have succeeded.
+An unset variable also keeps deployment disabled. The validation job checks
+the Compose definition and prepares the realm without production credentials.
+
 1. Once the Compose file is on the application's tracked branch, set the build
    strategy to **Docker Compose**, the base directory to `/`, and the Compose
    location to `/compose.production.yml`. Save and load the definition.
@@ -37,7 +42,14 @@ Keycloak, and Keycloak PostgreSQL services. Cyberchain runs outside the stack.
 6. For deployment from GitHub Actions, keep **Auto deploy** in
    **Manual deployments only**. In the GitHub `production` environment, set
    `COOLIFY_DEPLOY_WEBHOOK` from the **Webhooks** tab of this application and
-   store a Coolify token with **Deploy** access as `COOLIFY_API_TOKEN`.
+   store a Coolify token with **Deploy** access to this application only as
+   the secret `COOLIFY_API_TOKEN`. Restrict this environment to the `main`
+   branch. Rotate the token before it expires.
+7. To enable deployment, change the **repository** Actions variable
+   `COOLIFY_DEPLOY_ENABLED` to `true`. Each push to `main` or manual run
+   from `main` will request a deployment after validation. Set the variable
+   to `false` to stop future requests. Check the deployment in Coolify, as
+   the workflow only confirms that Coolify has queued it.
 
 The Compose file defines its own persistent volumes. For a migration, restore
 existing application and identity data into the corresponding volumes before
