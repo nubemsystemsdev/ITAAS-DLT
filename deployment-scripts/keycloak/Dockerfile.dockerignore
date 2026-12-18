@@ -1,0 +1,10 @@
+**
+!deployment-scripts/
+!deployment-scripts/keycloak/
+!deployment-scripts/keycloak/prepare-realm.cjs
+!web-application/
+!web-application/keycloak/
+!web-application/keycloak/realm-export.json
+!web-application/keycloak/theme/
+!web-application/keycloak/theme/nubem/
+!web-application/keycloak/theme/nubem/**

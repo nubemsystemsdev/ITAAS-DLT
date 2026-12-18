@@ -1,0 +1,197 @@
+services:
+  marketplace:
+    build:
+      context: ./web-application
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        case "$$BLOCKCHAIN_PK_ADMIN_TYPE" in
+          ec|ec-dsa) : "$${BLOCKCHAIN_PK_ADMIN_EC:?Set the Cyberchain ECDSA private key}" ;;
+          ml|ml-dsa)
+            : "$${BLOCKCHAIN_PK_ADMIN_ML:?Set the Cyberchain ML-DSA private key}"
+            : "$${BLOCKCHAIN_PK_ADMIN_ML_PUB:?Set the Cyberchain ML-DSA public key}"
+            ;;
+        esac
+        cd /backend
+        npm run setup-mongo
+        exec /bin/docker-startup.sh
+    environment:
+      NODE_ENV: production
+      SERVER_HTTP_PORT: "80"
+      WORKERS_NUMBER: ${WORKERS_NUMBER:-1}
+      SERVE_FRONTEND: "YES"
+      BACKEND_EXTERNAL_URI: ${MARKETPLACE_PUBLIC_URL:?Set the public Marketplace HTTPS URL}
+      FRONTEND_EXTERNAL_URI: ${MARKETPLACE_PUBLIC_URL:?Set the public Marketplace HTTPS URL}
+      ALLOWED_ORIGINS: ${MARKETPLACE_PUBLIC_URL:?Set the public Marketplace HTTPS URL}
+      VITE__API_SERVER_HOST: /
+      VITE__PLATFORM_NAME: ${VITE__PLATFORM_NAME:-ITAAS Marketplace}
+      VITE__PLATFORM_DESCRIPTION: ${VITE__PLATFORM_DESCRIPTION:-Marketplace de ITAAS}
+      FILE_STORAGE_MODE: FS
+      FILE_STORAGE_FS_PATH: /backend/data
+      FILE_STORAGE_PRIVATE_SECRET: ${SERVICE_PASSWORD_64_FILES:?Set a persistent file signing secret}
+      DB_TYPE: MONGO
+      DB_MONGO_URL: mongodb://marketplace:${SERVICE_PASSWORD_64_MONGO_APP:?Set the MongoDB application password}@mongo:27017/itaas?authSource=itaas
+      REDIS_ENABLED: "YES"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${SERVICE_PASSWORD_64_REDIS:?Set the Redis password}
+      KEYCLOAK_SSO_ENABLED: "YES"
+      KEYCLOAK_BASE_URL: ${KEYCLOAK_PUBLIC_URL:?Set the public Keycloak HTTPS URL}
+      KEYCLOAK_REALM: itaas-dlt
+      KEYCLOAK_CLIENT_ID: itaas-dlt
+      KEYCLOAK_CLIENT_SECRET: ${SERVICE_PASSWORD_64_OIDC:?Set the Marketplace OIDC client secret}
+      INITIAL_USER_NAME: ${INITIAL_USER_NAME:?Set the Marketplace bootstrap administrator username}
+      INITIAL_USER_PASSWORD: ${SERVICE_PASSWORD_64_MARKETPLACE_ADMIN:?Set the Marketplace bootstrap administrator password}
+      INTERNAL_SERVICE_API_KEY: ${INTERNAL_SERVICE_API_KEY:-}
+      BLOCKCHAIN_NODE_PROTOCOL: ${BLOCKCHAIN_NODE_PROTOCOL:-https}
+      BLOCKCHAIN_NODE_RPC_URL: ${BLOCKCHAIN_NODE_RPC_URL:?Set the client Cyberchain RPC URL}
+      BLOCKCHAIN_NETWORK_ID: ${BLOCKCHAIN_NETWORK_ID:?Set the client Cyberchain chain ID}
+      BLOCKCHAIN_PK_ADMIN_TYPE: ${BLOCKCHAIN_PK_ADMIN_TYPE:-ec}
+      BLOCKCHAIN_PK_ADMIN_EC: ${BLOCKCHAIN_PK_ADMIN_EC:-}
+      BLOCKCHAIN_PK_ADMIN_ML: ${BLOCKCHAIN_PK_ADMIN_ML:-}
+      BLOCKCHAIN_PK_ADMIN_ML_PUB: ${BLOCKCHAIN_PK_ADMIN_ML_PUB:-}
+      ML_DSA_LEVEL: ${ML_DSA_LEVEL:-44}
+      CONTRACT_ETHEREUM_DIDREGISTRY: ${CONTRACT_ETHEREUM_DIDREGISTRY:?Set the DID Registry address}
+      CONTRACT_VC_MANAGER: ${CONTRACT_VC_MANAGER:?Set the credential manager address}
+      CONTRACT_NUBEM_TOKEN: ${CONTRACT_NUBEM_TOKEN:?Set the Nubem token address}
+      CONTRACT_PAYMENT_ROUTER: ${CONTRACT_PAYMENT_ROUTER:?Set the payment router address}
+      CONTRACT_CATALOG_REGISTRY: ${CONTRACT_CATALOG_REGISTRY:?Set the catalog registry address}
+      CONTRACT_SUBSCRIPTION_REGISTRY: ${CONTRACT_SUBSCRIPTION_REGISTRY:?Set the subscription registry address}
+      CONTRACT_ORGANIZATION_REGISTRY: ${CONTRACT_ORGANIZATION_REGISTRY:?Set the organization registry address}
+      CONTRACT_AGENT_EVENT_TRACEABILITY: ${CONTRACT_AGENT_EVENT_TRACEABILITY:?Set the agent event traceability address}
+      RUN_TASKS: ${RUN_TASKS:-YES}
+      BLOCKCHAIN_SYNC: ${BLOCKCHAIN_SYNC:-YES}
+      BLOCKCHAIN_SYNC_FIRST_BLOCK: ${BLOCKCHAIN_SYNC_FIRST_BLOCK:-0}
+    expose:
+      - "80"
+    volumes:
+      - marketplace-data:/backend/data
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch("http://127.0.0.1/").then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:8.0.34
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${SERVICE_PASSWORD_64_MONGO_ROOT:?Set the MongoDB root password}
+      MONGO_INITDB_DATABASE: itaas
+      MONGO_APP_PASSWORD: ${SERVICE_PASSWORD_64_MONGO_APP:?Set the MongoDB application password}
+    configs:
+      - source: mongo-init
+        target: /docker-entrypoint-initdb.d/10-marketplace.js
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --host 127.0.0.1 --username marketplace
+          --password "$$MONGO_APP_PASSWORD" --authenticationDatabase itaas itaas
+          --eval 'quit(db.runCommand({ping: 1}).ok === 1 ? 0 : 1)'
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4.11-alpine
+    environment:
+      REDIS_PASSWORD: ${SERVICE_PASSWORD_64_REDIS:?Set the Redis password}
+    command:
+      - /bin/sh
+      - -ec
+      - exec docker-entrypoint.sh redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  keycloak:
+    build:
+      context: .
+      dockerfile: deployment-scripts/keycloak/Dockerfile
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${SERVICE_PASSWORD_64_KEYCLOAK_DB:?Set the Keycloak database password}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?Set the Keycloak bootstrap administrator username}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${SERVICE_PASSWORD_64_KEYCLOAK_ADMIN:?Set the Keycloak bootstrap administrator password}
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:?Set the public Keycloak HTTPS URL}
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      MARKETPLACE_PUBLIC_URL: ${MARKETPLACE_PUBLIC_URL:?Set the public Marketplace HTTPS URL}
+      MARKETPLACE_OIDC_CLIENT_SECRET: ${SERVICE_PASSWORD_64_OIDC:?Set the Marketplace OIDC client secret}
+    expose:
+      - "8080"
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/9000
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          head -n 1 <&3 | grep -q '^HTTP/1.[01] 200 '
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 90s
+    restart: unless-stopped
+
+  keycloak-db:
+    image: postgres:17.11
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_64_KEYCLOAK_DB:?Set the Keycloak database password}
+    volumes:
+      - keycloak-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+configs:
+  mongo-init:
+    content: |
+      db.createUser({
+        user: "marketplace",
+        pwd: process.env.MONGO_APP_PASSWORD,
+        roles: [{ role: "readWrite", db: "itaas" }]
+      });
+
+volumes:
+  marketplace-data:
+  mongo-data:
+  redis-data:
+  keycloak-db-data:

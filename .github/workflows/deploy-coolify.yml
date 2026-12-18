@@ -1,0 +1,38 @@
+name: Deploy ITAAS DLT to Coolify
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: coolify-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 2
+    steps:
+      - name: Request deployment in Coolify
+        shell: bash
+        env:
+          COOLIFY_DEPLOY_WEBHOOK: ${{ vars.COOLIFY_DEPLOY_WEBHOOK }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+        run: |
+          if [[ -z "$COOLIFY_DEPLOY_WEBHOOK" || -z "$COOLIFY_API_TOKEN" ]]; then
+            echo '::error::Configure COOLIFY_DEPLOY_WEBHOOK and COOLIFY_API_TOKEN in the production environment.'
+            exit 1
+          fi
+
+          response=$(printf 'Authorization: Bearer %s\n' "$COOLIFY_API_TOKEN" |
+            curl --fail --silent --show-error --proto '=https' \
+              --connect-timeout 10 --max-time 30 --request POST --header @- \
+              --url-query 'cancel_previous=queued' --url "$COOLIFY_DEPLOY_WEBHOOK")
+
+          deployment_id=$(jq -er '.deployments[0].deployment_uuid | strings | select(length > 0)' <<< "$response")
+          printf 'Coolify queued deployment %s. Check Deployment Logs in Coolify for the result.\n' "$deployment_id"
